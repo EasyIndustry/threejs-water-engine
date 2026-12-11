@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.2.1 — 2026-12-11
+
+- Compatible con three 0.187: los ejemplos pasan a three 0.187.0. El agua simple, la realista, el
+  reflejo plano y las cáusticas andan igual (probados con 0.187); el código no cambia.
+
 ## 0.2.0 — 2026-12-10
 
 - Modo realista (`threejs-water-engine/realistic`): `createRealisticWater` dibuja la superficie
