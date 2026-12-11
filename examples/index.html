@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>threejs-water-engine</title>
+  <style>html, body { margin: 0; height: 100%; overflow: hidden; font: 13px system-ui, sans-serif; } #info { position: fixed; top: 10px; left: 10px; background: #fffc; padding: 6px 10px; border-radius: 6px; }</style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="info">Arrastrá sobre el agua para hacer ondas · afuera mueve la cámara · <code>agua</code> en la consola</div>
+  <script type="module">
+    // Ejemplo con three pelado: una pileta en L (cm) con el agua del motor.
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { createWaterSim } from '../src/index.js';
+    import { createWaterMesh, attachPointer } from '../adapters/three.js';
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#bcd6ef');
+    // un cielo degradé como entorno: lo que el agua refleja (con un entorno parejo las ondas no se ven)
+    const cielo = (() => { const c = document.createElement('canvas'); c.width = 8; c.height = 256; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#2f6fc4'); gr.addColorStop(0.48, '#dbe9f7'); gr.addColorStop(0.52, '#8c7a62'); gr.addColorStop(1, '#4a3f33'); g.fillStyle = gr; g.fillRect(0, 0, 8, 256); const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(cielo).texture;
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 5, 20000);
+    camera.position.set(700, 650, 900);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(150, -50, 150);
+    const sol = new THREE.DirectionalLight('#fff3e0', 3); sol.position.set(500, 900, 300); sol.castShadow = true;
+    sol.shadow.mapSize.set(2048, 2048); Object.assign(sol.shadow.camera, { left: -800, right: 800, top: 800, bottom: -800 });
+    scene.add(sol, new THREE.HemisphereLight('#ffffff', '#8a8378', 0.6));
+
+    // la pileta: forma en L de 6 × 5 m, 1,5 m de profundidad; azulejos con un canvas
+    const L = [[0, 0], [600, 0], [600, 220], [260, 220], [260, 500], [0, 500]];
+    const azulejo = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#e8f4f6'; g.fillRect(0, 0, 256, 256); g.strokeStyle = '#2f7f94'; g.lineWidth = 5; for (let i = 0; i <= 256; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); } const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 6); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    const forma = new THREE.Shape(L.map(([x, z]) => new THREE.Vector2(x, z)));
+    const fondo = new THREE.Mesh(new THREE.ShapeGeometry(forma).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ map: azulejo, side: THREE.DoubleSide }));
+    fondo.position.y = -150; fondo.receiveShadow = true; scene.add(fondo);
+    const paredes = new THREE.Mesh(new THREE.ExtrudeGeometry(forma, { depth: 150, bevelEnabled: false }).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ map: azulejo, side: THREE.BackSide }));
+    paredes.receiveShadow = true; scene.add(paredes);
+    // el deck alrededor (un plano con el agujero de la pileta)
+    const deckForma = new THREE.Shape([new THREE.Vector2(-300, -300), new THREE.Vector2(900, -300), new THREE.Vector2(900, 800), new THREE.Vector2(-300, 800)]);
+    deckForma.holes.push(new THREE.Path(L.map(([x, z]) => new THREE.Vector2(x, z))));
+    const deck = new THREE.Mesh(new THREE.ShapeGeometry(deckForma).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#b08a5e', roughness: 0.8, side: THREE.DoubleSide }));
+    deck.receiveShadow = true; scene.add(deck);
+    const pelota = new THREE.Mesh(new THREE.SphereGeometry(18, 24, 16), new THREE.MeshStandardMaterial({ color: '#e53935', roughness: 0.4 }));
+    pelota.castShadow = true; scene.add(pelota);
+
+    const sim = createWaterSim({ polygon: L, resolution: 160, ambient: 6 });
+    const agua = createWaterMesh({ THREE, sim, level: -15, depth: 135 });
+    scene.add(agua.mesh);
+    const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    attachPointer({
+      THREE, water: agua, dom: renderer.domElement, hover: true,
+      ray: (x, y) => { ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1); raycaster.setFromCamera(ndc, camera); return { origin: raycaster.ray.origin.toArray(), dir: raycaster.ray.direction.toArray() }; },
+      // con OrbitControls no hay "claim": se apaga la órbita mientras se toca el agua
+      claim: (fn) => { const f = (e) => { controls.enabled = fn(e) !== 'app'; }; renderer.domElement.addEventListener('pointerdown', f, true); addEventListener('pointerup', () => { controls.enabled = true; }); return () => renderer.domElement.removeEventListener('pointerdown', f, true); },
+    });
+    window.agua = agua;
+
+    let antes = performance.now(), t = 0;
+    renderer.setAnimationLoop((ahora) => {
+      const dt = Math.min(0.05, (ahora - antes) / 1000); antes = ahora; t += dt;
+      agua.update(dt);
+      // la pelota flota: sigue la altura y la inclinación del agua
+      const x = 120 + Math.sin(t * 0.3) * 60, z = 380;
+      pelota.position.set(x, agua.level + sim.height(x, z) + 8, z);
+      controls.update(); renderer.render(scene, camera);
+    });
+    addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+  </script>
+</body>
+</html>
