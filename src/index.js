@@ -2,3 +2,4 @@
 // adapters/three.js.
 export * from './shape.js';
 export * from './sim.js';
+export * from './optics.js';

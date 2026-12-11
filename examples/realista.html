@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>threejs-water-engine · realista</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; font: 13px system-ui, sans-serif; }
+    #panel { position: fixed; top: 10px; left: 10px; background: #fffd; padding: 8px 12px; border-radius: 6px; display: grid; gap: 6px; max-width: 320px; }
+    #panel label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+    #panel input[type=range] { width: 150px; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="panel">
+    <div>Arrastrá sobre el agua para hacer ondas · afuera mueve la cámara</div>
+    <label>Modo <select id="modo"><option value="realista">realista</option><option value="simple">simple (físico)</option></select></label>
+    <label>Pileta <select id="forma"><option value="box">caja</option><option value="rounded">redondeada</option></select></label>
+    <label>Reflejo plano <input id="reflejo" type="checkbox" checked></label>
+    <label>Sol: elevación <input id="elev" type="range" min="5" max="90" value="55"></label>
+    <label>Sol: azimut <input id="azim" type="range" min="0" max="360" value="35"></label>
+  </div>
+  <script type="module">
+    // Ejemplo con three pelado: pileta de 850 × 740 × 150 cm con el agua realista (cáusticas,
+    // reflejo y refracción) y el modo simple (MeshPhysicalMaterial) para comparar.
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { createWaterSim, roundedRectPolygon, sunDirection } from '../src/index.js';
+    import { attachPointer } from '../adapters/three.js';
+    import { createRealisticWater } from '../adapters/realistic.js';
+
+    const q = new URLSearchParams(location.search);
+    const forma = q.get('forma') === 'rounded' ? 'rounded' : 'box';
+    const modo = q.get('modo') === 'simple' ? 'simple' : 'realista';
+    document.getElementById('forma').value = forma;
+    document.getElementById('modo').value = modo;
+    for (const id of ['forma', 'modo']) document.getElementById(id).addEventListener('change', (e) => { q.set(id, e.target.value); location.search = q; });
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    const cieloArriba = new THREE.Color('#3b78c9'), cieloAbajo = new THREE.Color('#dbe9f7');
+    scene.background = cieloAbajo.clone();
+    // entorno para el modo simple (lo que refleja el MeshPhysicalMaterial)
+    const cielo = (() => { const c = document.createElement('canvas'); c.width = 8; c.height = 256; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#3b78c9'); gr.addColorStop(0.48, '#dbe9f7'); gr.addColorStop(0.52, '#8c7a62'); gr.addColorStop(1, '#4a3f33'); g.fillStyle = gr; g.fillRect(0, 0, 8, 256); const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    scene.environment = new THREE.PMREMGenerator(renderer).fromEquirectangular(cielo).texture;
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 5, 20000);
+    camera.position.set(520, 620, 900);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, -90, 0);
+    const solLuz = new THREE.DirectionalLight('#fff3e0', 3); solLuz.castShadow = true;
+    solLuz.shadow.mapSize.set(2048, 2048); Object.assign(solLuz.shadow.camera, { left: -800, right: 800, top: 800, bottom: -800, far: 4000 });
+    scene.add(solLuz, solLuz.target, new THREE.HemisphereLight('#ffffff', '#8a8378', 0.6));
+
+    // la pileta: 850 × 740 cm, 150 de alto; el agua 15 cm bajo el borde
+    const bounds = { min: [-425, -370], max: [425, 370] };
+    const nivel = -15, prof = 135, radio = 120;
+    const contorno = roundedRectPolygon(bounds, forma === 'rounded' ? radio : 0, 12);
+    const sim = createWaterSim({ polygon: contorno, bounds, resolution: 160, ambient: 12 });
+    const agua = createRealisticWater({
+      THREE, renderer, sim, level: nivel, depth: prof,
+      pool: { shape: forma, radius: radio, rim: -nivel, tileSize: 20 },
+      sun: { direction: [0.4, 0.8, 0.3], color: '#fff3e0', intensity: 1 },
+      sky: { top: cieloArriba, bottom: cieloAbajo },
+      reflection: { resolution: 0.5, every: 1 },
+    });
+    // el reflejo se puede apagar en vivo (y su costo: un render extra por cuadro)
+    document.getElementById('reflejo').addEventListener('change', (e) => {
+      // el doble (modo simple) tiene su propio reflejo
+      for (const r of [agua.reflection, agua.standInReflection]) if (r) r.enabled = e.target.checked;
+    });
+    scene.add(agua.mesh, agua.pool, agua.standIn);
+    agua.forRender(modo === 'simple'); // el modo simple es el doble físico
+
+    // el deck alrededor (un plano con el agujero de la pileta)
+    const deckForma = new THREE.Shape([new THREE.Vector2(-900, -900), new THREE.Vector2(900, -900), new THREE.Vector2(900, 900), new THREE.Vector2(-900, 900)]);
+    deckForma.holes.push(new THREE.Path(contorno.map(([x, z]) => new THREE.Vector2(x, -z))));
+    const deck = new THREE.Mesh(new THREE.ShapeGeometry(deckForma).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#c8b08a', roughness: 0.85 }));
+    deck.receiveShadow = true; scene.add(deck);
+    // cosas en el borde para ver el reflejo: columnas y un "árbol"
+    const piedra = new THREE.MeshStandardMaterial({ color: '#efe6d6', roughness: 0.6 });
+    for (const [x, z] of [[-470, -200], [-470, 200], [470, 0]]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(18, 22, 260, 24), piedra);
+      col.position.set(x, 130, z); col.castShadow = true; scene.add(col);
+    }
+    const copa = new THREE.Mesh(new THREE.ConeGeometry(110, 300, 24), new THREE.MeshStandardMaterial({ color: '#3f7d3a', roughness: 0.9 }));
+    copa.position.set(0, 230, -520); copa.castShadow = true; scene.add(copa);
+    const tronco = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 90, 12), new THREE.MeshStandardMaterial({ color: '#6b4a2b' }));
+    tronco.position.set(0, 45, -520); scene.add(tronco);
+    const pelota = new THREE.Mesh(new THREE.SphereGeometry(18, 32, 16), new THREE.MeshStandardMaterial({ color: '#e53935', roughness: 0.4 }));
+    pelota.castShadow = true; scene.add(pelota);
+
+    function moverSol() {
+      const d = sunDirection(+document.getElementById('elev').value, +document.getElementById('azim').value);
+      agua.setSun(d);
+      solLuz.position.set(d[0] * 2000, d[1] * 2000, d[2] * 2000);
+    }
+    for (const id of ['elev', 'azim']) document.getElementById(id).addEventListener('input', moverSol);
+    moverSol();
+
+    const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    attachPointer({
+      THREE, water: agua, dom: renderer.domElement,
+      ray: (x, y) => { ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1); raycaster.setFromCamera(ndc, camera); return { origin: raycaster.ray.origin.toArray(), dir: raycaster.ray.direction.toArray() }; },
+      claim: (fn) => { const f = (e) => { controls.enabled = fn(e) !== 'app'; }; renderer.domElement.addEventListener('pointerdown', f, true); addEventListener('pointerup', () => { controls.enabled = true; }); return () => renderer.domElement.removeEventListener('pointerdown', f, true); },
+    });
+    Object.assign(window, { agua, sim, camera, controls, renderer, THREE });
+
+    let antes = performance.now(), t = 0;
+    renderer.setAnimationLoop((ahora) => {
+      const dt = Math.min(0.05, (ahora - antes) / 1000); antes = ahora; t += dt;
+      agua.update(dt);
+      if (modo === 'simple') agua.forRender(true); // re-sincroniza el doble cada cuadro
+      // la pelota flota: sigue la altura del agua
+      const x = Math.sin(t * 0.25) * 180, z = Math.cos(t * 0.18) * 120;
+      pelota.position.set(x, nivel + sim.height(x, z) + 6, z);
+      controls.update(); renderer.render(scene, camera);
+    });
+    addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+  </script>
+</body>
+</html>

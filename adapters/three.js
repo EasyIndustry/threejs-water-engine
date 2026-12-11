@@ -7,6 +7,7 @@
 // También: la forma desde una malla (la pileta de un modelo importado) y tocar el agua con el
 // puntero. No depende de ningún motor: el rayo y el reclamo del gesto se inyectan.
 import { createWaterSim } from '../src/sim.js';
+import { createPlanarReflection, applyPlanarReflection } from './reflection.js';
 
 /**
  * La huella de una malla vista desde arriba: los triángulos que miran hacia arriba, en XZ del
@@ -39,10 +40,14 @@ export function footprint(THREE, objeto, { up = 0.7 } = {}) {
 
 /**
  * La malla del agua para una simulación.
- * @param {{ THREE: typeof import('three'), sim: ReturnType<typeof createWaterSim>, level?: number, depth?: number, material?: import('three').Material }} o
+ * @param {{ THREE: typeof import('three'), sim: ReturnType<typeof createWaterSim>, level?: number, depth?: number, material?: import('three').Material,
+ *   reflection?: boolean | { resolution?: number, every?: number, distortion?: number, f0?: number, strength?: number } }} o
  *   level: altura de la superficie quieta; depth: profundidad (para el espesor de la transmisión).
+ *   reflection: reflejo plano de la escena (ver adapters/reflection.js): parchea el material por
+ *   onBeforeCompile y se dibuja solo en el onBeforeRender de la malla (un render extra). El path
+ *   tracer ignora el parche y refleja por su cuenta.
  */
-export function createWaterMesh({ THREE, sim, level = 0, depth = 150, material }) {
+export function createWaterMesh({ THREE, sim, level = 0, depth = 150, material, reflection = false }) {
   const { nx, nz, dx, dz } = sim;
   const b = sim.bounds;
   const pos = new Float32Array(nx * nz * 3), nor = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2);
@@ -84,6 +89,15 @@ export function createWaterMesh({ THREE, sim, level = 0, depth = 150, material }
   mesh.userData.noEdge = true; // el contorno fino dibujaría cada onda
   mesh.userData.noAO = true;
 
+  /** @type {ReturnType<typeof createPlanarReflection> | null} */
+  let reflejo = null;
+  if (reflection) {
+    const r = reflection === true ? {} : reflection;
+    reflejo = createPlanarReflection({ THREE, level, resolution: r.resolution, every: r.every, distortion: r.distortion });
+    applyPlanarReflection(mat, reflejo, { f0: r.f0, strength: r.strength });
+    reflejo.attach(mesh);
+  }
+
   let nivel = level;
   /** Copia las alturas a los vértices y recalcula normales por diferencias centrales. */
   function sincronizar() {
@@ -102,12 +116,16 @@ export function createWaterMesh({ THREE, sim, level = 0, depth = 150, material }
   return {
     mesh, sim,
     get level() { return nivel; },
-    set level(y) { nivel = y; sincronizar(); },
+    set level(y) { nivel = y; if (reflejo) reflejo.level = y; sincronizar(); },
+    /** El reflejo plano (null sin `reflection`): { enabled, resolution, every, distortion, hide(...) }. */
+    reflection: reflejo,
     /** Avanza la simulación dt segundos y actualiza la malla. Llamarlo en cada cuadro. */
     update(/** @type {number} */ dt) { if (sim.step(dt) > 0) sincronizar(); },
+    /** Copia el estado actual de la simulación a la malla sin avanzarla (si otro la avanza). */
+    sync: sincronizar,
     /** Rehace los triángulos (después de sim.setShape). */
     rebuild() { g.setIndex(indices()); sincronizar(); },
-    dispose() { g.dispose(); if (!material) mat.dispose(); },
+    dispose() { g.dispose(); if (!material) mat.dispose(); reflejo?.dispose(); },
   };
 }
 
@@ -115,12 +133,14 @@ export function createWaterMesh({ THREE, sim, level = 0, depth = 150, material }
  * Agua desde una malla (la pileta de un modelo): forma = su huella desde arriba, nivel = su cara
  * más alta (menos `below`). Esconde la malla original si `hide`.
  * @param {typeof import('three')} THREE @param {import('three').Object3D} objeto
- * @param {{ resolution?: number, below?: number, depth?: number, hide?: boolean, speed?: number, damping?: number, ambient?: number }} [o]
+ * @param {{ resolution?: number, below?: number, depth?: number, hide?: boolean, speed?: number, damping?: number, ambient?: number,
+ *   reflection?: boolean | { resolution?: number, every?: number, distortion?: number, f0?: number, strength?: number } }} [o]
+ *   reflection: como en createWaterMesh (ojo: `resolution` de afuera es la de la simulación).
  */
-export function waterFromMesh(THREE, objeto, { resolution = 128, below = 0, depth = 150, hide = true, ...sim } = {}) {
+export function waterFromMesh(THREE, objeto, { resolution = 128, below = 0, depth = 150, hide = true, reflection = false, ...sim } = {}) {
   const { triangles, level } = footprint(THREE, objeto);
   const s = createWaterSim({ triangles, resolution, ...sim });
-  const w = createWaterMesh({ THREE, sim: s, level: level - below, depth });
+  const w = createWaterMesh({ THREE, sim: s, level: level - below, depth, reflection });
   if (hide) objeto.visible = false;
   return w;
 }
