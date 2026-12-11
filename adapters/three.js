@@ -137,7 +137,7 @@ export function waterFromMesh(THREE, objeto, { resolution = 128, below = 0, dept
 export function attachPointer({ THREE, water, dom, ray, claim, strength, radius, hover = false }) {
   const s = water.sim;
   const celda = Math.max(s.dx, s.dz);
-  const fuerza = () => strength ?? celda * 1.6;
+  const fuerza = () => strength ?? celda * 0.8;
   const radio = () => radius ?? celda * 4;
   const plano = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const r = new THREE.Ray();
@@ -175,6 +175,19 @@ export function attachPointer({ THREE, water, dom, ray, claim, strength, radius,
     get enabled() { return activo; },
     set enabled(v) { activo = !!v; tocando = false; },
     set hover(v) { hover = !!v; },
+    /**
+     * Cambia cómo se toca: strength (altura de la gota, en unidades de la escena), radius (tamaño
+     * de la gota), hover (dejar estela al pasar por encima). null vuelve al valor por defecto.
+     * @param {{ strength?: number | null, radius?: number | null, hover?: boolean }} o
+     */
+    set(o) {
+      if ('strength' in o) { if (o.strength !== null && !(o.strength >= 0)) throw new RangeError('strength va >= 0'); strength = o.strength ?? undefined; }
+      if ('radius' in o) { if (o.radius !== null && !(o.radius > 0)) throw new RangeError('radius va > 0'); radius = o.radius ?? undefined; }
+      if ('hover' in o) hover = !!o.hover;
+      return this;
+    },
+    /** Cómo se toca ahora: { strength, radius, hover }. */
+    get settings() { return { strength: fuerza(), radius: radio(), hover }; },
     dispose() { dom.removeEventListener('pointerdown', alBajar); dom.removeEventListener('pointermove', alMover); dom.removeEventListener('pointerup', alSubir); dom.removeEventListener('pointercancel', alSubir); soltar?.(); },
   };
 }

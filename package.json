@@ -1,6 +1,6 @@
 {
   "name": "threejs-water-engine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Agua interactiva como datos: una grilla de alturas con ecuación de onda dentro de cualquier forma (polígono o huella de una malla), ondas al tocar, alturas y normales para flotar. Núcleo puro (sin three ni DOM) y un adaptador three con material físico estándar (sin shader propio: entra al path tracer).",
   "type": "module",
   "license": "MIT",

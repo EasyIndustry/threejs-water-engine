@@ -24,7 +24,7 @@ export const MAX_K = 0.5;
 
 /** @param {WaterOptions} [o] */
 export function createWaterSim(o = {}) {
-  const { resolution = 128, speed = 0.8, damping = 0.004, maxSubsteps = 8, ambient = 0, seed = 1 } = o;
+  const { resolution = 128, speed = 0.6, damping = 0.01, maxSubsteps = 8, ambient = 0, seed = 1 } = o;
   let bounds = o.bounds ?? (o.polygon ? boundsOf(o.polygon) : o.triangles ? boundsOfTriangles(o.triangles) : null);
   if (!bounds) throw new TypeError('createWaterSim va con bounds, polygon o triangles');
   const { nx, nz, dx, dz } = gridFor(bounds, resolution);
